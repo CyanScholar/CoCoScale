@@ -20,6 +20,10 @@ def main():
                         help='Target GPU device IDs for DP replicas (e.g., 1 2 3)')
     parser.add_argument('--model', type=str, default='8B', choices=['8B', '14B', '32B'],
                         help='Model size to use (default: 8B)')
+    parser.add_argument('--max_length', type=int, default=1024,
+                        help='Max context length (prompt token cap) for LongBench prompts (default: 1024)')
+    parser.add_argument('--baseline', action='store_true',
+                        help='Run without layer replication (baseline)')
 
     args = parser.parse_args()
 
@@ -30,16 +34,25 @@ def main():
     model_paths = {'8B': Qwen_8B, '14B': Qwen_14B, '32B': Qwen_32B}
     path = model_paths[args.model]
     tokenizer = AutoTokenizer.from_pretrained(path)
-    llm = LLM(
-        path,
-        tensor_parallel_size=1,
-        gpu_memory_utilization=0.9,
-        # Local DP（连续层副本）
-        local_dp_start_layer=args.dp_start_layer,
-        local_dp_end_layer=args.dp_end_layer,
-        local_dp_devices=args.dp_devices,  # 核心修改：传入选修列表
-        use_cuda_graph=True
-    )
+    if args.baseline:
+        # Baseline: no layer replication
+        llm = LLM(
+            path,
+            tensor_parallel_size=1,
+            gpu_memory_utilization=0.9,
+            use_cuda_graph=True
+        )
+    else:
+        llm = LLM(
+            path,
+            tensor_parallel_size=1,
+            gpu_memory_utilization=0.9,
+            # Local DP（连续层副本）
+            local_dp_start_layer=args.dp_start_layer,
+            local_dp_end_layer=args.dp_end_layer,
+            local_dp_devices=args.dp_devices,  # 核心修改：传入选修列表
+            use_cuda_graph=True
+        )
  
 
     sampling_params = SamplingParams(temperature=0.6, max_tokens=256)
@@ -50,7 +63,7 @@ def main():
     ]*100
     from HBserve.utils.loader import load_longbench_prompts
     jsonl_file = "/ssd2/wujingfeng/.scho/data/longbench/2wikimqa_e.jsonl"
-    prompts = load_longbench_prompts(jsonl_file, max_samples=args.max_samples, tokenizer = tokenizer, max_length = 1024)  
+    prompts = load_longbench_prompts(jsonl_file, max_samples=args.max_samples, tokenizer = tokenizer, max_length = args.max_length)  
     prompts = [
         tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}],
