@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+experiment/logs/
+*.safetensors
+res_long/
+result_layers/
+result_base/
+result_coco/
+*.tar.gz
