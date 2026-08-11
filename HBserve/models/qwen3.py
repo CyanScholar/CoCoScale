@@ -5,6 +5,7 @@ Qwen3 模型实现 - 使用 Mixin 模式重构
 
 import torch
 import copy
+import os
 from torch import nn
 import torch.distributed as dist
 from transformers import Qwen3Config,AutoConfig
@@ -234,6 +235,8 @@ class Qwen3Model(nn.Module):
         
         # CUDA Graph相关
         self.use_cuda_graph = getattr(config, "use_cuda_graph", True)
+        if os.environ.get("HBSERVE_DISABLE_DECODE_GRAPH", "0") != "0":
+            self.use_cuda_graph = False
         self.decode_graph_cache = {}
         self.graph_pool_handle = None
         
@@ -495,7 +498,7 @@ class Qwen3Model(nn.Module):
         
         ctx = get_context()
         dev0 = hidden_states.device
-        
+
         if ctx.is_prefill:
             nvtx.range_push("prefill_data_prepare")
             B = ctx.cu_seqlens_q.numel() - 1
@@ -567,7 +570,7 @@ class Qwen3Model(nn.Module):
                     hs0_d, res0_d = self.layers[j](pos0, hs0_d, res0_d)
                 
                 torch.cuda.nvtx.range_pop()
-            
+
             # 修复：使用 self.dp_streams[0] 而不是 self.stream1
             with torch.cuda.stream(self.dp_streams[0]):
                 self.dp_streams[0].wait_event(start_event)
@@ -658,55 +661,70 @@ class Qwen3Model(nn.Module):
                 offsets = [0]
                 for size in shard_sizes[:-1]:
                     offsets.append(offsets[-1] + size)
-                
-                # 更新所有shard的输入
+
+                # [FIX] Check block-table capacity BEFORE the per-shard update loop.
+                # If any shard's reserved block_tables is too small for the current
+                # request, recapture the graph once instead of doing it mid-loop
+                # (the old mid-loop recapture popped nvtx ranges and re-entered the
+                # loop, which was fragile and left DP-shard context copies stranded
+                # in the wrong stream).
+                need_recapture = False
+                if ctx.block_tables is not None:
+                    for i in range(num_shards):
+                        si = graph_data['static_inputs'][i]
+                        if si['block_tables'] is not None:
+                            s, e = offsets[i], offsets[i] + shard_sizes[i]
+                            if ctx.block_tables[s:e].shape[1] > si['block_tables'].shape[1]:
+                                need_recapture = True
+                                break
+                if need_recapture:
+                    import time as _time
+                    _t1 = _time.time()
+                    self.decode_graph_cache[B] = self._capture_decode_graph(
+                        B, positions, hidden_states, residual, ctx
+                    )
+                    print(f"Block table grew, recaptured graph for batch {B} in {_time.time()-_t1:.3f}s")
+                    graph_data = self.decode_graph_cache[B]
+
                 nvtx.range_push("update_graph_inputs")
+                # 更新所有shard的输入
                 for i in range(num_shards):
                     s, e = offsets[i], offsets[i] + shard_sizes[i]
-                    static_in = graph_data['static_inputs'][i]  # 列表索引
-                    
+                    static_in = graph_data['static_inputs'][i]
+
                     # 更新输入数据
                     if i == 0:  # 主设备
                         static_in['positions'].copy_(positions[s:e])
                         static_in['hidden_states'].copy_(hidden_states[s:e])
                         if residual is not None:
                             static_in['residual'].copy_(residual[s:e])
+                        # [FIX] context tensors must be updated in the SAME stream as the
+                        # graph replay. Previously these were copied in the default stream
+                        # which has no ordering guarantee with the replay, causing the
+                        # replay to read stale slot_mapping/context_lens/block_tables,
+                        # corrupting the KV cache and producing garbage tokens.
+                        static_in['slot_mapping'].copy_(ctx.slot_mapping[s:e])
+                        static_in['context_lens'].copy_(ctx.context_lens[s:e])
+                        if ctx.block_tables is not None and static_in['block_tables'] is not None:
+                            static_in['block_tables'].zero_()
+                            bt_current = ctx.block_tables[s:e]
+                            static_in['block_tables'][:, :bt_current.shape[1]].copy_(bt_current)
                     else:  # DP设备
-                        # 先在CPU侧准备数据，然后通过非阻塞传输
+                        # [FIX] ALL input copies for DP shards must be inside dp_streams[i-1],
+                        # including slot_mapping/context_lens/block_tables. Previously these
+                        # three were copied in the default stream, which has no ordering
+                        # guarantee with respect to the graph replay in dp_streams[i-1].
                         with torch.cuda.stream(self.dp_streams[i-1]):
                             static_in['positions'].copy_(positions[s:e], non_blocking=True)
                             static_in['hidden_states'].copy_(hidden_states[s:e], non_blocking=True)
                             if residual is not None and static_in['residual'] is not None:
                                 static_in['residual'].copy_(residual[s:e], non_blocking=True)
-                    
-                    # 更新context数据
-                    static_in['slot_mapping'].copy_(ctx.slot_mapping[s:e])
-                    static_in['context_lens'].copy_(ctx.context_lens[s:e])
-                    
-                    # 处理block_tables（大小可能变化）
-                    if ctx.block_tables is not None and static_in['block_tables'] is not None:
-                        bt_current = ctx.block_tables[s:e]
-                        if bt_current.shape[1] > static_in['block_tables'].shape[1]:
-                            # block表大小超出预留空间，重新捕获graph
-                            nvtx.range_pop()  # update_graph_inputs
-                            nvtx.range_pop()  # decode_graph_execution
-                            
-                            print(f"Block table size increased from {static_in['block_tables'].shape[1]} to {bt_current.shape[1]}, recapturing graph for batch {B}...")
-                            import time
-                            t1 = time.time()
-                            self.decode_graph_cache[B] = self._capture_decode_graph(
-                                B, positions, hidden_states, residual, ctx
-                            )
-                            print("Scale UP time: ", time.time() - t1)
-                            graph_data = self.decode_graph_cache[B]
-                            nvtx.range_push("decode_graph_execution")
-                            nvtx.range_push("update_graph_inputs")
-                            
-                            # 重新准备输入（会重新循环）
-                        else:
-                            # 只复制有效部分，其余保持为0
-                            static_in['block_tables'].zero_()
-                            static_in['block_tables'][:, :bt_current.shape[1]].copy_(bt_current)
+                            static_in['slot_mapping'].copy_(ctx.slot_mapping[s:e], non_blocking=True)
+                            static_in['context_lens'].copy_(ctx.context_lens[s:e], non_blocking=True)
+                            if ctx.block_tables is not None and static_in['block_tables'] is not None:
+                                static_in['block_tables'].zero_()
+                                bt_current = ctx.block_tables[s:e]
+                                static_in['block_tables'][:, :bt_current.shape[1]].copy_(bt_current, non_blocking=True)
                 
                 nvtx.range_pop()
                 
@@ -716,9 +734,15 @@ class Qwen3Model(nn.Module):
                     if i == 0:
                         graph.replay()
                     else:
-                        # 确保数据传输完成
-                        self.dp_streams[i-1].synchronize()
-                        graph.replay()
+                        # [FIX] Replay the DP shard's graph ON dp_streams[i-1], not on the
+                        # default stream. The graph was captured on dp_streams[i-1] and the
+                        # input copies were also issued there. Replaying on the same stream
+                        # gives CUDA's in-order stream execution guarantee that the replay
+                        # reads the updated slot_mapping/context_lens/block_tables. The old
+                        # code called synchronize() (CPU-side) + replay on default stream,
+                        # which has NO GPU-side ordering between the copy and the replay.
+                        with torch.cuda.stream(self.dp_streams[i-1]):
+                            graph.replay()
                 nvtx.range_pop()
                 
                 # 等待所有stream完成
@@ -797,7 +821,7 @@ class Qwen3Model(nn.Module):
                         hs0_d, res0_d = self.layers[j](pos0, hs0_d, res0_d)
                     
                     torch.cuda.nvtx.range_pop()
-                
+
                 # 修复：使用 self.dp_streams[0]
                 with torch.cuda.stream(self.dp_streams[0]):
                     self.dp_streams[0].wait_event(start_event)
