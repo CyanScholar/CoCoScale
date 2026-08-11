@@ -252,6 +252,11 @@ class Qwen3Model(nn.Module):
             self._dp_target_devices = target_devices
             
             # 为每个设备创建独立的dp_layers
+            #
+            # 注意：此时 k_cache/v_cache 还是 layer 初始化时的空 tensor
+            # 占位符（真正的 kv_cache 分配在 ModelRunner.allocate_kv_cache()
+            # 里，发生在模型构造之后），所以这里直接 deepcopy 是安全的——
+            # 不会像 setup_dynamic_dp() 运行时那样克隆到整个 kv_cache 存储。
             self.dp_layers = nn.ModuleList()
             for idx, target_device in enumerate(target_devices):
                 device_layers = nn.ModuleList()
@@ -303,19 +308,36 @@ class Qwen3Model(nn.Module):
         self.local_dp_devices = devices
         self.local_dp_degree = len(devices)
 
-        # Create dp_layers (copy weights to target device, avoid copying KV cache)
+        # Create dp_layers (copy weights to target device, avoid copying KV cache).
+        #
+        # k_cache/v_cache on a live layer are *views* into the model runner's
+        # single giant kv_cache tensor (module.k_cache = self.kv_cache[0, layer_id]).
+        # copy.deepcopy() clones the view's underlying storage in full BEFORE we
+        # get a chance to null the reference out, so nulling k_cache/v_cache
+        # after the deepcopy (as this used to do) is too late — it still
+        # allocates a clone the size of the *entire* KV cache pool (dozens of
+        # GiB, scaling with num_kvcache_blocks) and OOMs. Work around it by
+        # temporarily swapping the cache tensors for empty placeholders on the
+        # source layer, deepcopy-ing that, then restoring the source layer's
+        # real cache. deepcopy only ever sees the placeholders.
         self.dp_layers = nn.ModuleList()
+        empty = torch.tensor([])
         for idx, target_device in enumerate(target_devices):
             device_layers = nn.ModuleList()
             for i in range(start_layer, end_layer):
-                # Create fresh layer copy without KV cache tensors
-                replica = copy.deepcopy(self.layers[i])
-                # Clear KV cache references before moving to GPU
-                for m in replica.modules():
-                    if hasattr(m, "k_cache"):
-                        m.k_cache = None
-                    if hasattr(m, "v_cache"):
-                        m.v_cache = None
+                src_layer = self.layers[i]
+                saved_caches = []
+                for m in src_layer.modules():
+                    if hasattr(m, "k_cache") and hasattr(m, "v_cache"):
+                        saved_caches.append((m, m.k_cache, m.v_cache))
+                        m.k_cache = empty
+                        m.v_cache = empty
+                try:
+                    replica = copy.deepcopy(src_layer)
+                finally:
+                    for m, k_cache, v_cache in saved_caches:
+                        m.k_cache = k_cache
+                        m.v_cache = v_cache
                 replica = replica.to(target_device)
                 for m in replica.modules():
                     if hasattr(m, "k_cache") and hasattr(m, "v_cache"):
