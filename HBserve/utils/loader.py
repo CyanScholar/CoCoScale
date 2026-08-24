@@ -11,9 +11,14 @@ def default_weight_loader(param: nn.Parameter, loaded_weight: torch.Tensor):
 
 def load_model(model: nn.Module, path: str):
     packed_modules_mapping = getattr(model, "packed_modules_mapping", {})
+    # 模型级自定义权重钩子（如 MoE 的逐专家权重融合进 w13/w2），
+    # 返回 True 表示该权重已被钩子处理
+    expert_handler = getattr(model, "expert_weight_handler", None)
     for file in glob(os.path.join(path, "*.safetensors")):
         with safe_open(file, "pt", "cpu") as f:
             for weight_name in f.keys():
+                if expert_handler is not None and expert_handler(weight_name, f.get_tensor(weight_name)):
+                    continue
                 for k in packed_modules_mapping:
                     if k in weight_name:
                         v, shard_id = packed_modules_mapping[k]

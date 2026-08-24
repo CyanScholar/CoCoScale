@@ -43,6 +43,7 @@ def create_model_from_config(hf_config):
 
 # ========== 重要：在这里导入所有模型，触发注册 ==========
 from HBserve.models.qwen3 import Qwen3ForCausalLM
+from HBserve.models.qwen3_moe import Qwen3MoeForCausalLM
 from HBserve.models.llama import LlamaForCausalLM
 from HBserve.models.opt import OPTForCausalLM     
 
@@ -51,6 +52,7 @@ __all__ = [
     'get_model_class',
     'create_model_from_config',
     'Qwen3ForCausalLM',
+    'Qwen3MoeForCausalLM',
     'OPTForCausalLM',
     'LlamaForCausalLM',
 ]

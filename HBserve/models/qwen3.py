@@ -240,12 +240,15 @@ class Qwen3DecoderLayer(nn.Module):
 
 # ==== CUDA Graph ====
 class Qwen3Model(nn.Module):
+    # 模板方法钩子：子类（如 Qwen3MoeModel）覆盖此属性即可替换层实现，
+    # local_dp / CUDA Graph / segment graph 等机制全部复用，无需复制代码
+    decoder_layer_cls = Qwen3DecoderLayer
 
     def __init__(self, config: Qwen3Config):
         super().__init__()
         self.config = config
         self.embed_tokens = VocabParallelEmbedding(config.vocab_size, config.hidden_size)
-        self.layers = nn.ModuleList([Qwen3DecoderLayer(config) for _ in range(config.num_hidden_layers)])
+        self.layers = nn.ModuleList([self.decoder_layer_cls(config) for _ in range(config.num_hidden_layers)])
         self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         
         # ===== 修改DP设备配置解析 =====
