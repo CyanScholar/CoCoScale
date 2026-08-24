@@ -24,6 +24,8 @@ def main():
                         help='Max context length (prompt token cap) for LongBench prompts (default: 1024)')
     parser.add_argument('--baseline', action='store_true',
                         help='Run without layer replication (baseline)')
+    parser.add_argument('--enforce-eager', action='store_true',
+                        help='Disable CUDA Graphs for both baseline and replication')
 
     args = parser.parse_args()
 
@@ -40,7 +42,7 @@ def main():
             path,
             tensor_parallel_size=1,
             gpu_memory_utilization=0.9,
-            use_cuda_graph=True
+            enforce_eager=args.enforce_eager
         )
     else:
         llm = LLM(
@@ -51,7 +53,7 @@ def main():
             local_dp_start_layer=args.dp_start_layer,
             local_dp_end_layer=args.dp_end_layer,
             local_dp_devices=args.dp_devices,  # 核心修改：传入选修列表
-            use_cuda_graph=True
+            enforce_eager=args.enforce_eager
         )
  
 

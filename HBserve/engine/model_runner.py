@@ -34,9 +34,22 @@ class ModelRunner:
         default_dtype = torch.get_default_dtype()
         torch.set_default_dtype(hf_config.torch_dtype)
         torch.set_default_device("cuda")
+        # --- C6/C22 cold-start phase instrumentation ---------------------
+        # Emits per-phase wall time so a fresh (Nano-vLLM) instance's cold
+        # start can be decomposed into Init Engine / Model Loading / Capture
+        # Graph / Others. Gated by HBSERVE_COLDSTART_TIMING=1 so normal runs
+        # pay nothing. torch.cuda.synchronize() before each mark makes the GPU
+        # phases (capture) attributable rather than hidden behind async launch.
+        import time as _t
+        _timing = os.environ.get("HBSERVE_COLDSTART_TIMING") == "1"
+        _t0 = _t.perf_counter()
         # self.model = Qwen3ForCausalLM(hf_config)
         self.model = create_model_from_config(hf_config)
+        if _timing:
+            torch.cuda.synchronize(); _t_build = _t.perf_counter()
         load_model(self.model, config.model)
+        if _timing:
+            torch.cuda.synchronize(); _t_load = _t.perf_counter()
         # 修复：正确遍历每个设备和每层进行权重加载
         if getattr(self.model, "local_dp_enabled", False):
             core = getattr(self.model, "model", None)
@@ -52,10 +65,24 @@ class ModelRunner:
         self.sampler = Sampler()
         self.warmup_model()
         self.allocate_kv_cache()
+        if _timing:
+            torch.cuda.synchronize(); _t_kv = _t.perf_counter()
         if getattr(self.model, "local_dp_enabled", False):
             self.enforce_eager = True
         if not self.enforce_eager:
             self.capture_cudagraph()
+        if _timing:
+            torch.cuda.synchronize(); _t_cap = _t.perf_counter()
+            print(
+                "[COLDSTART] phase_breakdown_s "
+                f"build_engine={_t_build - _t0:.3f} "
+                f"model_loading={_t_load - _t_build:.3f} "
+                f"warmup_kvalloc={_t_kv - _t_load:.3f} "
+                f"capture_graph={_t_cap - _t_kv:.3f} "
+                f"total_runner_init={_t_cap - _t0:.3f} "
+                f"enforce_eager={self.enforce_eager}",
+                flush=True,
+            )
         torch.set_default_device("cpu")
         torch.set_default_dtype(default_dtype)
 

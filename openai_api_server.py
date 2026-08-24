@@ -612,34 +612,71 @@ class ScaleDownRequest(BaseModel):
 async def scale_up(req: ScaleUpRequest):
     """Trigger dynamic layer replication (CoCoScale scale up)."""
     import torch
+    import time as _time
     if engine is None:
         raise HTTPException(status_code=500, detail="Engine not initialized")
 
+    dp_setup_done = False
     try:
+        t_total_start = _time.perf_counter()
         # Pause engine for safe migration
+        t_pause_start = _time.perf_counter()
         await engine.pause_for_migration()
+        t_pause = _time.perf_counter() - t_pause_start
 
         model_runner = engine.engine.model_runner
         model = model_runner.model.model  # Qwen3ForCausalLM -> Qwen3Model
 
         # Enable dynamic DP on the model
+        t_setup_start = _time.perf_counter()
         result = model.setup_dynamic_dp(req.start_layer, req.end_layer, [req.device])
+        t_setup = _time.perf_counter() - t_setup_start
         if not result.get("success"):
             raise HTTPException(status_code=400, detail=result.get("error", "setup failed"))
+        # setup_dynamic_dp() already flipped local_dp_enabled to True. Anything
+        # that fails from here on must undo it (see the except blocks) —
+        # otherwise the model keeps routing through replica layers whose
+        # k_cache/v_cache are still the empty fp32 placeholders
+        # setup_dynamic_dp used to dodge deepcopy-ing the real cache, and every
+        # subsequent decode dies in flash_attn_with_kvcache with "query and key
+        # must have the same dtype". A single failed scale_up would otherwise
+        # take the instance down permanently.
+        dp_setup_done = True
 
         # Update model_runner's enforce_eager (disable CUDA graph for DP)
         model_runner.enforce_eager = True
 
         # Allocate KV cache for replica layers (use smaller pool than main)
+        t_kv_start = _time.perf_counter()
         hf_config = model_runner.config.hf_config
         num_kv_heads = hf_config.num_key_value_heads
         block_size = model_runner.block_size
         dp_num = req.end_layer - req.start_layer
-        # Use limited KV cache blocks for replicas (not the full main pool)
-        dp_num_blocks = min(model_runner.config.num_kvcache_blocks, 100)
+        # dp_num_blocks MUST equal the main KV cache pool's block count.
+        # BlockManager (block_manager.py:31) allocates block_ids from a single
+        # global pool of size num_kvcache_blocks — the same block table (and
+        # therefore the same slot_mapping = block_id * block_size) is fed into
+        # BOTH the main layers and the replica layers. If the replica cache
+        # is smaller than the main pool, a slot_mapping value like block_id
+        # 1500 * block_size 256 = 384000 lands out-of-bounds in a 100-block
+        # replica tensor (only 25600 slots), and store_kvcache_kernel
+        # (layers/attention.py:39) writes past the end → CUDA illegal memory
+        # access, silently corrupting whatever is next in that GPU's memory.
+        # The offline DP path in model_runner.py:150-158 uses the full
+        # num_kvcache_blocks for exactly this reason.
+        dp_num_blocks = model_runner.config.num_kvcache_blocks
+        # dtype MUST be stated explicitly. ModelRunner.allocate_kv_cache()
+        # runs inside a `torch.set_default_dtype(hf_config.torch_dtype)`
+        # window during startup, so its bare torch.zeros() lands in bfloat16.
+        # By the time /scale_up runs, that window has closed and the default
+        # is back to float32 — a bare torch.zeros() here would silently give
+        # replica layers an fp32 KV cache while their (bf16) weights produce
+        # bf16 queries, and flash_attn_with_kvcache then aborts every decode
+        # step with "query and key must have the same dtype".
         dp_cache = torch.zeros(
             2, dp_num, dp_num_blocks,
             block_size, num_kv_heads, hf_config.head_dim,
+            dtype=hf_config.torch_dtype,
             device=f"cuda:{req.device}",
         )
 
@@ -652,20 +689,68 @@ async def scale_up(req: ScaleUpRequest):
                         attn = layer.self_attn.attn
                         attn.k_cache = dp_cache[0, i]
                         attn.v_cache = dp_cache[1, i]
+        t_kv = _time.perf_counter() - t_kv_start
 
         # Update model_runner's local_dp_enabled flag
         model_runner.model.local_dp_enabled = True
 
+        t_total = _time.perf_counter() - t_total_start
+        result["scale_up_breakdown"] = {
+            "pause_engine": t_pause,
+            "setup_dynamic_dp": t_setup,
+            "kv_cache_alloc": t_kv,
+            "total": t_total,
+        }
+        result["setup_time"] = t_total  # Override with full API time
         print(f"[CoCoScale] Scale UP completed: {result}")
         # Resume engine
         await engine.resume_after_migration()
         return result
 
     except HTTPException:
+        # Roll back a half-applied scale_up so the instance stays usable.
+        if dp_setup_done:
+            try:
+                model.teardown_dynamic_dp()
+                model_runner.model.local_dp_enabled = False
+            except Exception:
+                pass
         await engine.resume_after_migration()
         raise
     except Exception as e:
+        if dp_setup_done:
+            try:
+                model.teardown_dynamic_dp()
+                model_runner.model.local_dp_enabled = False
+            except Exception:
+                pass
         await engine.resume_after_migration()
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/precapture")
+async def precapture():
+    """Eagerly capture DP decode CUDA graphs (call while borrowed GPU is idle).
+
+    Used by the shared-GPU replication spike: the lender instance's GPU is idle
+    at startup, so capturing now avoids the runtime capture conflict with the
+    lender's kernels. Must be called after the engine is initialized and DP is
+    enabled, but before the lender instance starts serving on the borrowed GPU.
+    """
+    import torch
+    if engine is None:
+        raise HTTPException(status_code=500, detail="Engine not initialized")
+    try:
+        model = engine.engine.model_runner.model.model  # Qwen3ForCausalLM -> Qwen3Model
+        if not getattr(model, 'local_dp_enabled', False):
+            return {"success": False, "error": "DP not enabled (static local_dp_* required at launch)"}
+        result = model.pre_capture_dp_decode_graphs()
+        torch.cuda.synchronize()
+        print(f"[CoCoScale] Pre-capture completed: {result}")
+        return result
+    except Exception as e:
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
@@ -749,7 +834,9 @@ def initialize_model(model_path: str, max_concurrent: int = 100, **kwargs):
         print(f"[Init] Setting default max_num_batched_tokens: {kwargs['max_num_batched_tokens']}")
     
     if 'enforce_eager' not in kwargs:
-        kwargs['enforce_eager'] = True
+        # Default to False so CUDA graphs are captured; callers that need eager
+        # (e.g., debugging) can pass --enforce-eager explicitly.
+        kwargs['enforce_eager'] = False
         print(f"[Init] Setting default enforce_eager: {kwargs['enforce_eager']}")
     
     # 👈 保存配置到全局变量
@@ -874,8 +961,11 @@ def main():
         engine_kwargs['local_dp_start_layer'] = args.local_dp_start_layer
         engine_kwargs['local_dp_end_layer'] = args.local_dp_end_layer or (args.local_dp_start_layer + 10)
         engine_kwargs['local_dp_devices'] = args.local_dp_devices
-        engine_kwargs['enforce_eager'] = True  # CUDA graph disabled for replication
-        print(f"[CoCoScale] Layer replication: layers {args.local_dp_start_layer}-{engine_kwargs['local_dp_end_layer']} → GPUs {args.local_dp_devices}")
+        # NOTE: CUDA graph is now supported for static layer replication.
+        # enforce_eager is left at the CLI value (False by default) so graphs
+        # are captured. Dynamic /scale_up still flips enforce_eager until
+        # post-scale graph re-capture is implemented.
+        print(f"[CoCoScale] Layer replication: layers {args.local_dp_start_layer}-{engine_kwargs['local_dp_end_layer']} → GPUs {args.local_dp_devices}, enforce_eager={engine_kwargs['enforce_eager']}")
     
     # Initialize model
     initialize_model(
