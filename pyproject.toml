@@ -3,13 +3,13 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hbserve"
+name = "cocoscale"
 version = "0.2.0"
 authors = [{ name = "Yiyuan He" }]
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-description = "a lightweight vLLM implementation built from scratch"
+description = "CoCoScale: layer-wise replication and dynamic scaling for LLM serving, built on the lightweight HBserve engine"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     "torch>=2.4.0",
@@ -17,10 +17,24 @@ dependencies = [
     "transformers>=4.51.0",
     "flash-attn",
     "xxhash",
+    "numpy",
+    "safetensors",
+    "tqdm",
+    "fastapi",
+    "uvicorn",
+    "pydantic",
+    "requests",
 ]
 
+[project.optional-dependencies]
+experiments = ["aiohttp", "openai", "matplotlib", "flask"]
+
+[project.scripts]
+hbserve = "HBserve.entrypoints.openai_api_server:main"
+
 [project.urls]
-Homepage="https://github.com/HYIUYOU/HBServe"
+Homepage = "https://github.com/CyanScholar/CoCoScale"
+Issues = "https://github.com/CyanScholar/CoCoScale/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 import requests
 
@@ -7,8 +8,10 @@ os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
 # Start server manually? Easier to use subprocess.
 import subprocess
 
-PYTHON = "/ssd2/wujingfeng/.scho/code/.venv/bin/python"
-SERVER = "/ssd2/wujingfeng/.scho/code/openai_api_server.py"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.paths import MODEL_PATHS, PYTHON, SERVER_SCRIPT  # noqa: E402
+
+SERVER = SERVER_SCRIPT
 
 env = os.environ.copy()
 env["CUDA_VISIBLE_DEVICES"] = "0,1"
@@ -18,7 +21,7 @@ env["NO_PROXY"] = "127.0.0.1,localhost"
 
 cmd = [
     PYTHON, SERVER,
-    "--model-path", "/ssd2/wujingfeng/models/Qwen3-8B",
+    "--model-path", MODEL_PATHS["8B"],
     "--port", "9000",
     "--gpu-memory-utilization", "0.9",
     "--max-model-len", "2048",

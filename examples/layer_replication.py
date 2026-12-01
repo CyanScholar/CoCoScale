@@ -1,9 +1,14 @@
 import os
 import argparse
+import sys
 from HBserve import LLM, SamplingParams
 from transformers import AutoTokenizer
 import warnings
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.paths import LONGBENCH_JSONL, MODEL_PATHS  # noqa: E402
+
 os.environ['PYTHONUNBUFFERED'] = '1'
 warnings.filterwarnings("ignore", category=UserWarning, module="torch._dynamo")
 torch._dynamo.config.cache_size_limit = 64  # 增加到64
@@ -26,15 +31,12 @@ def main():
                         help='Run without layer replication (baseline)')
     parser.add_argument('--enforce-eager', action='store_true',
                         help='Disable CUDA Graphs for both baseline and replication')
+    parser.add_argument('--longbench_jsonl', type=str, default=LONGBENCH_JSONL,
+                        help='LongBench prompt file (default: $COCOSCALE_DATA_DIR/longbench/2wikimqa_e.jsonl)')
 
     args = parser.parse_args()
 
-    Qwen_8B = "/ssd2/wujingfeng/models/Qwen3-8B"
-    Qwen_14B = "/ssd2/wujingfeng/models/Qwen3-14B"
-    Qwen_32B = "/ssd2/wujingfeng/models/Qwen3-32B"
-
-    model_paths = {'8B': Qwen_8B, '14B': Qwen_14B, '32B': Qwen_32B}
-    path = model_paths[args.model]
+    path = MODEL_PATHS[args.model]
     tokenizer = AutoTokenizer.from_pretrained(path)
     if args.baseline:
         # Baseline: no layer replication
@@ -64,7 +66,7 @@ def main():
         
     ]*100
     from HBserve.utils.loader import load_longbench_prompts
-    jsonl_file = "/ssd2/wujingfeng/.scho/data/longbench/2wikimqa_e.jsonl"
+    jsonl_file = args.longbench_jsonl
     prompts = load_longbench_prompts(jsonl_file, max_samples=args.max_samples, tokenizer = tokenizer, max_length = args.max_length)  
     prompts = [
         tokenizer.apply_chat_template(

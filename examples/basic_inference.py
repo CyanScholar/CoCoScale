@@ -1,5 +1,9 @@
 import os
+import sys
 import argparse
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.paths import LONGBENCH_JSONL, MODEL_PATHS  # noqa: E402
 from HBserve import LLM, SamplingParams
 from transformers import AutoTokenizer
 
@@ -11,14 +15,11 @@ def main():
                         help='Maximum number of samples to load (default: 15)')
     parser.add_argument('--model', type=str, default='8B', choices=['8B', '14B', '32B'],
                         help='Model size to use (default: 8B)')
+    parser.add_argument('--longbench_jsonl', type=str, default=LONGBENCH_JSONL,
+                        help='LongBench prompt file (default: $COCOSCALE_DATA_DIR/longbench/2wikimqa_e.jsonl)')
     args = parser.parse_args()
     
-    model_paths = {
-        '8B': '/ssd2/wujingfeng/models/Qwen3-8B',
-        '14B': '/ssd2/wujingfeng/models/Qwen3-14B',
-        '32B': '/ssd2/wujingfeng/models/Qwen3-32B',
-    }
-    path = model_paths[args.model]
+    path = MODEL_PATHS[args.model]
     tokenizer = AutoTokenizer.from_pretrained(path)
     llm = LLM(path, enforce_eager=True, tensor_parallel_size=1, gpu_memory_utilization=0.9)
 
@@ -29,7 +30,7 @@ def main():
         
     ]*200
     from HBserve.utils.loader import load_longbench_prompts
-    jsonl_file = "/ssd2/wujingfeng/.scho/data/longbench/2wikimqa_e.jsonl"
+    jsonl_file = args.longbench_jsonl
     prompts = load_longbench_prompts(jsonl_file, max_samples=args.max_samples, tokenizer = tokenizer, max_length = 1024)  
     prompts = [
         tokenizer.apply_chat_template(

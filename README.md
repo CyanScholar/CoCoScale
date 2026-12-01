@@ -1,6 +1,19 @@
 
-<h1 align="center">💻 HBserve</h1>
-<p align="center">基于vLLM实现的轻量级推理引擎，支持跨GPU层管理、并行执行优化和注意力卸载。</p>
+<h1 align="center">CoCoScale</h1>
+<p align="center">面向 LLM 服务的层复制与动态扩缩容框架，构建于轻量级推理引擎 HBserve 之上。</p>
+<p align="center">Layer-wise replication and dynamic scaling for LLM serving, built on the lightweight HBserve engine.</p>
+
+## 🧭 CoCoScale 是什么
+
+CoCoScale 在多个 HBserve 实例之间按 **层** 粒度借用 GPU：当某个实例的延迟超过 SLO 时，把它选定的 transformer 层复制到一台空闲（cold）GPU 上并行计算；负载回落后立即释放。与整实例扩缩容相比，它只需复制少量层，扩容更快、占用更小。
+
+- `experiments/controllers/controller_coco.py` — 动态控制器（基于实例延迟触发 `/scale_up`、`/scale_down`）
+- `experiments/controllers/controller_alibaba.py` — 实例级 autoscaler 基线
+- `experiments/controllers/dispatcher_llumnix.py` — 负载感知路由基线
+- `experiments/trace/trace_replay.py` — 按 trace 回放请求
+- `experiments/runners/run_experiment.py` — 一键跑完整对比实验（`static` / `alibaba` / `coco*`）
+
+完整的实验配置、环境变量与脚本说明见 [experiments/README.md](experiments/README.md)。下文介绍底层引擎 HBserve 的能力与 API。
 
 
 ## ✨ 核心特性
@@ -30,12 +43,15 @@
 
 ```bash
 # 从源码安装
-git clone https://github.com/HYIUYOU/HBServe.git
-cd HBServe
+git clone https://github.com/CyanScholar/CoCoScale.git
+cd CoCoScale
 pip install -e .
 
 # 或直接安装
-pip install git+https://github.com/HYIUYOU/HBServe.git
+pip install git+https://github.com/CyanScholar/CoCoScale.git
+
+# 含实验脚本依赖
+pip install -e ".[experiments]"
 ```
 
 ### 依赖要求
@@ -54,11 +70,13 @@ huggingface-cli download --resume-download Qwen/Qwen3-0.6B \
   --local-dir-use-symlinks False
 
 # 2. 运行基础示例
-python example.py
+python examples/basic_inference.py --model 8B
 
-# 3. 运行层管理示例
-python quick_start_layer_management.py
+# 3. 运行层复制示例
+python examples/layer_replication.py --model 8B --dp_devices 1
 ```
+
+> 示例默认从 `$COCOSCALE_MODELS_DIR`（默认 `~/models`）加载 `Qwen3-8B` 等模型，从 `$COCOSCALE_DATA_DIR` 加载 LongBench prompt，可用 `--longbench_jsonl` 覆盖。
 ## 🌐 OpenAI 兼容 API 服务
 
 HBserve 提供 OpenAI 兼容的 REST API，支持异步并发处理和流式输出。
@@ -66,11 +84,15 @@ HBserve 提供 OpenAI 兼容的 REST API，支持异步并发处理和流式输�
 ### 启动服务器
 
 ```bash
-python openai_api_server.py \
+# 安装后提供的命令行入口
+hbserve \
     --model-path ~/huggingface/Qwen3-0.6B \
     --port 8000 \
     --gpu-memory-utilization 0.6 \
     --enforce-eager
+
+# 等价的模块调用方式
+python -m HBserve.entrypoints.openai_api_server --model-path ~/huggingface/Qwen3-0.6B --port 8000
 ```
 
 **启动参数：**
@@ -190,13 +212,13 @@ curl http://localhost:8000/v1/chat/completions \
 
 ```bash
 # 基础测试（同步）
-python example_api.py
+python examples/api_sync.py
 
 # 异步并发测试
-python example_api_async.py
+python examples/api_async.py
 
-# 性能基准测试
-python benchmark_api.py
+# 层复制示例（基线 vs 复制）
+python examples/layer_replication.py --model 8B --baseline
 ```
 
 **测试输出示例：**
@@ -509,48 +531,56 @@ model.clear_attention_offload(9)
 ## 🏗️ 项目结构
 
 ```
-HBServe/
-├── HBserve/                           # 核心库
-│   ├── __init__.py                    # 包初始化
-│   ├── config.py                      # 配置管理
-│   ├── llm.py                         # LLM主接口
-│   ├── sampling_params.py             # 采样参数
-│   ├── engine/                        # 推理引擎
-│   │   ├── async_llm_engine.py        # 异步引擎
-│   │   ├── block_manager.py           # 块管理器
-│   │   ├── llm_engine.py              # 主引擎
-│   │   ├── model_runner.py            # 模型运行器
-│   │   ├── scheduler.py               # sequence调度器
-│   │   └── sequence.py                # 序列管理
-│   ├── layers/                        # 神经网络层
-│   │   ├── activation.py              # 激活函数
-│   │   ├── attention.py               # 注意力层
-│   │   ├── embed_head.py              # 嵌入头
-│   │   ├── layernorm.py               # 层归一化
-│   │   ├── linear.py                  # 线性层
-│   │   ├── rotary_embedding.py        # 旋转位置编码
-│   │   └── sampler.py                 # 采样器
-│   ├── models/                        # 模型定义
-│   │   └── qwen3.py                   # Qwen3模型
-│   └── utils/                         # 工具函数
-│       ├── context.py                 # 上下文管理
-│       ├── loader.py                  # 模型加载器
-│       ├── model_ops.py               # 模型操作
-│       └── optimization_forward.py    # 优化前向传播
-├── example.py                         # 基础示例
-├── example_api.py                     # API同步示例
-├── example_api_async.py               # API异步示例
-├── example_attention_offload_batch.py # 注意力批次卸载示例
-├── example_attention_offload_kv_head.py # 注意力KV头卸载示例
-├── example_migration.py               # 迁移示例
-├── example_replication_autotune.py    # 复制自适应调优示例
-├── banchmark.py                       # 性能基准测试
-├── openai_api_server.py               # OpenAI API服务器
-├── quick_start_layer_management.py    # 层管理快速开始
-├── test.py                            # 测试脚本
-├── pyproject.toml                     # 项目配置
-├── LICENSE                            # 许可证
-└── README.md                          # 项目说明
+CoCoScale/
+├── HBserve/                               # 核心推理引擎（Python 包）
+│   ├── __init__.py                        # LLM / SamplingParams 入口
+│   ├── config.py                          # 配置管理
+│   ├── llm.py                             # LLM 主接口
+│   ├── sampling_params.py                 # 采样参数
+│   ├── engine/                            # 推理引擎
+│   │   ├── async_llm_engine.py            # 异步引擎
+│   │   ├── block_manager.py               # KV 块管理器
+│   │   ├── llm_engine.py                  # 主引擎
+│   │   ├── model_runner.py                # 模型运行器（含层复制 / DP 路径）
+│   │   ├── scheduler.py                   # 调度器
+│   │   └── sequence.py                    # 序列管理
+│   ├── layers/                            # 算子层
+│   │   ├── activation.py
+│   │   ├── attention.py
+│   │   ├── embed_head.py
+│   │   ├── layernorm.py
+│   │   ├── linear.py
+│   │   ├── rotary_embedding.py
+│   │   └── sampler.py
+│   ├── models/                            # 模型定义（LLaMA / OPT / Qwen3 / Qwen3-MoE）
+│   ├── utils/                             # 上下文管理、模型加载
+│   └── entrypoints/
+│       └── openai_api_server.py           # OpenAI 兼容 API 服务（hbserve 命令）
+├── examples/                              # 使用示例
+│   ├── basic_inference.py                 # 基础推理（LongBench prompt）
+│   ├── layer_replication.py               # 层复制：baseline vs replication
+│   ├── opt_inference.py                   # OPT 模型
+│   ├── api_sync.py                        # API 同步调用
+│   └── api_async.py                       # API 异步调用
+├── experiments/                           # CoCoScale 实验框架（见 experiments/README.md）
+│   ├── paths.py                           # 模型 / 数据 / 结果 / 日志路径（环境变量可覆盖）
+│   ├── controllers/                       # CoCoScale 控制器、autoscaler 基线、Llumnix 路由基线
+│   ├── infra/                             # 实例启动、GPU 采样
+│   ├── trace/                             # trace 转换、调度与回放
+│   ├── runners/                           # 各实验的 Python 入口
+│   ├── scripts/                           # 论文实验的 Bash 封装（common.sh 统一环境）
+│   ├── analysis/                          # 结果分析
+│   └── logs/                              # 实例日志（git 忽略）
+├── benchmarks/                            # 对照系统
+│   ├── vllm/                              # vLLM 服务端 + 客户端
+│   └── sglang/                            # SGLang 启动脚本 + 客户端
+├── tests/                                 # GPU 集成 / 一致性测试
+├── tools/send_requests/                   # 请求回放与 RPS 分析小工具
+├── docs/                                  # 分析文档
+├── results/                               # 实验输出（git 忽略）
+├── pyproject.toml
+├── LICENSE
+└── README.md
 ```
 
 ## 🤝 贡献
@@ -568,15 +598,15 @@ HBServe/
 
 ```bash
 # 克隆项目
-git clone https://github.com/HYIUYOU/HBServe.git
-cd HBServe
+git clone https://github.com/CyanScholar/CoCoScale.git
+cd CoCoScale
 
 # 安装开发依赖
 pip install -e .
 
 # 运行测试
-python example.py
-python example_api_async.py
+python examples/basic_inference.py
+python examples/api_async.py
 ```
 
 ## 📚 参考
@@ -598,6 +628,6 @@ python example_api_async.py
 
 **⭐ 如果这个项目对您有帮助，请给我们一个 Star！**
 
-[GitHub](https://github.com/HYIUYOU/HBServe) • [Issues](https://github.com/HYIUYOU/HBServe/issues) • [Pull Requests](https://github.com/HYIUYOU/HBServe/pulls)
+[GitHub](https://github.com/CyanScholar/CoCoScale) • [Issues](https://github.com/CyanScholar/CoCoScale/issues) • [Pull Requests](https://github.com/CyanScholar/CoCoScale/pulls)
 
 </div>

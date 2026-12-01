@@ -16,7 +16,8 @@ import os
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.paths import MODEL_PATHS  # noqa: E402
 
 PROMPTS = [
     "Give me a short introduction to the history of artificial intelligence.",
@@ -37,7 +38,7 @@ PROMPTS = [
     "Describe the water cycle in nature.",
 ]
 
-MODEL = os.environ.get("PARITY_MODEL", "/ssd2/wujingfeng/models/Qwen3-8B")
+MODEL = os.environ.get("PARITY_MODEL", MODEL_PATHS["8B"])
 MAX_TOKENS = 128
 REF_OUT = "/tmp/greedy_parity_ref.json"
 DP_OUT = "/tmp/greedy_parity_dp.json"

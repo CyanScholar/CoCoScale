@@ -1,11 +1,20 @@
-# example_opt.py
+"""Minimal OPT-6.7b inference example.
 
+Usage:
+    python examples/opt_inference.py --model-path /path/to/facebook--opt-6.7b
+"""
+import argparse
 import os
 from transformers import AutoTokenizer
 from HBserve import LLM, SamplingParams
 
 def main():
-    path = os.path.expanduser("/home/admin/workspace/aop_lab/app_data/.cache/models--facebook--opt-6.7b/snapshots/a45aa65bbeb77c1558bc99bedc6779195462dab0")
+    parser = argparse.ArgumentParser(description='Run OPT inference with HBserve')
+    parser.add_argument('--model-path', type=str,
+                        default=os.path.join(os.environ.get('COCOSCALE_MODELS_DIR', os.path.expanduser('~/models')), 'opt-6.7b'),
+                        help='Path to the OPT checkpoint (default: $COCOSCALE_MODELS_DIR/opt-6.7b)')
+    args = parser.parse_args()
+    path = os.path.expanduser(args.model_path)
     tokenizer = AutoTokenizer.from_pretrained(path)
     llm = LLM(path, enforce_eager=True, tensor_parallel_size=1, gpu_memory_utilization=0.9)
 

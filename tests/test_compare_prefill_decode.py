@@ -1,4 +1,5 @@
 import os
+import sys
 import torch
 import torch._dynamo
 torch._dynamo.config.suppress_errors = True
@@ -6,8 +7,11 @@ torch._dynamo.reset()
 from HBserve import LLM
 from HBserve.utils.context import set_context, reset_context
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.paths import MODEL_PATHS  # noqa: E402
+
 os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
-path = "/ssd2/wujingfeng/models/Qwen3-8B"
+path = MODEL_PATHS["8B"]
 llm = LLM(
     path,
     enforce_eager=True,

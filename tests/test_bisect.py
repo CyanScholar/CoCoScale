@@ -1,5 +1,9 @@
 import os
 import argparse
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from experiments.paths import MODEL_PATHS  # noqa: E402
 from HBserve import LLM, SamplingParams
 from transformers import AutoTokenizer
 
@@ -15,12 +19,7 @@ def main():
     parser.add_argument("--enforce-eager", action="store_true")
     args = parser.parse_args()
 
-    model_paths = {
-        "8B": "/ssd2/wujingfeng/models/Qwen3-8B",
-        "14B": "/ssd2/wujingfeng/models/Qwen3-14B",
-        "32B": "/ssd2/wujingfeng/models/Qwen3-32B",
-    }
-    path = model_paths[args.model]
+    path = MODEL_PATHS[args.model]
     tokenizer = AutoTokenizer.from_pretrained(path)
 
     kwargs = {

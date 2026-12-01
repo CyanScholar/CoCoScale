@@ -1,10 +1,45 @@
-.venv/
+# ---- Python ----
 __pycache__/
-*.pyc
-experiment/logs/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# ---- Model weights & datasets (never commit) ----
 *.safetensors
-res_long/
-result_layers/
-result_base/
-result_coco/
+*.bin
+*.pt
+*.pth
+*.gguf
+*.ckpt
+/data/
+/models/
+*.jsonl
+*.csv
+*.parquet
 *.tar.gz
+*.tgz
+*.zip
+
+# ---- Experiment outputs (never commit) ----
+/results/
+experiments/logs/
+/logs/
+*.log
+*.out
+
+# ---- Editor / OS ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ---- Scratch copies of source files ----
+*.backup
+*.bak
+*.bak_*
+*.orig
+*.current*
