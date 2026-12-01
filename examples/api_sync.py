@@ -4,7 +4,7 @@ import time
 # 创建客户端
 client = OpenAI(
     base_url="http://localhost:8000/v1",
-    api_key="dummy"  # HBserve doesn't require auth
+    api_key="dummy"  # cocoscale doesn't require auth
 )
 
 def print_section(title: str):
@@ -106,7 +106,7 @@ def test_error_handling():
         print(f"   Message: {str(e)[:100]}...")
 
 def main():
-    print_section("🚀 HBserve OpenAI-Compatible API Tests")
+    print_section("🚀 cocoscale OpenAI-Compatible API Tests")
     
     try:
         # 测试健康检查

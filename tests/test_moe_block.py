@@ -13,9 +13,9 @@ if not dist.is_initialized():
     dist.init_process_group("gloo", rank=0, world_size=1)
 
 from types import SimpleNamespace
-from HBserve.utils.context import set_context, reset_context
-from HBserve.models.qwen3_moe import Qwen3MoeSparseMoeBlock, Qwen3MoeForCausalLM  # noqa
-import HBserve.models  # 触发注册
+from cocoscale.utils.context import set_context, reset_context
+from cocoscale.models.qwen3_moe import Qwen3MoeSparseMoeBlock, Qwen3MoeForCausalLM  # noqa
+import cocoscale.models  # 触发注册
 
 
 def make_block(E=8, K=2, H=32, I=16, dtype=torch.float32, device="cpu"):

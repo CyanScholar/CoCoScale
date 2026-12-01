@@ -3,8 +3,8 @@ import uuid
 from typing import Dict, List, Optional, AsyncIterator
 from dataclasses import dataclass
 
-from HBserve.engine.llm_engine import LLMEngine
-from HBserve.sampling_params import SamplingParams
+from cocoscale.engine.llm_engine import LLMEngine
+from cocoscale.sampling_params import SamplingParams
 
 
 @dataclass
@@ -176,7 +176,7 @@ class AsyncLLMEngine:
                 
                 print(f"[AsyncEngine] Tokenized prompt for {request_id}: {len(token_ids)} tokens")
                 
-                from HBserve.engine.sequence import Sequence
+                from cocoscale.engine.sequence import Sequence
                 seq = Sequence(token_ids, sampling_params)
                 self.engine.scheduler.add(seq)
                 

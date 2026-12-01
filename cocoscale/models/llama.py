@@ -10,15 +10,15 @@ import torch.distributed as dist
 from transformers import LlamaConfig
 from typing import Tuple, Optional
 
-from HBserve.layers.activation import SiluAndMul
-from HBserve.layers.attention import Attention
-from HBserve.layers.layernorm import RMSNorm
-from HBserve.layers.linear import QKVParallelLinear, MergedColumnParallelLinear, RowParallelLinear
-from HBserve.layers.rotary_embedding import get_rope
-from HBserve.layers.embed_head import VocabParallelEmbedding, ParallelLMHead
-from HBserve.utils.context import get_context, set_context, Context
+from cocoscale.layers.activation import SiluAndMul
+from cocoscale.layers.attention import Attention
+from cocoscale.layers.layernorm import RMSNorm
+from cocoscale.layers.linear import QKVParallelLinear, MergedColumnParallelLinear, RowParallelLinear
+from cocoscale.layers.rotary_embedding import get_rope
+from cocoscale.layers.embed_head import VocabParallelEmbedding, ParallelLMHead
+from cocoscale.utils.context import get_context, set_context, Context
 
-from HBserve.models import register_model  # ← 导入装饰器
+from cocoscale.models import register_model  # ← 导入装饰器
 
 
 class LlamaAttention(nn.Module):

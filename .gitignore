@@ -26,7 +26,6 @@ venv/
 
 # ---- Experiment outputs (never commit) ----
 /results/
-experiments/logs/
 /logs/
 *.log
 *.out

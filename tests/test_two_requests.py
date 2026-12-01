@@ -9,19 +9,21 @@ os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from experiments.paths import MODEL_PATHS, PYTHON, SERVER_SCRIPT  # noqa: E402
 
-SERVER = SERVER_SCRIPT
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PYTHON = sys.executable
+SERVER = os.path.join(REPO_ROOT, "cocoscale", "entrypoints", "openai_api_server.py")
+MODEL_PATH = os.path.join(os.environ.get("COCOSCALE_MODELS_DIR", os.path.expanduser("~/models")), "Qwen3-8B")
 
 env = os.environ.copy()
 env["CUDA_VISIBLE_DEVICES"] = "0,1"
-env["HBSERVE_NCCL_PORT"] = "2333"
+env["COCOSCALE_NCCL_PORT"] = "2333"
 env["no_proxy"] = "127.0.0.1,localhost"
 env["NO_PROXY"] = "127.0.0.1,localhost"
 
 cmd = [
     PYTHON, SERVER,
-    "--model-path", MODEL_PATHS["8B"],
+    "--model-path", MODEL_PATH,
     "--port", "9000",
     "--gpu-memory-utilization", "0.9",
     "--max-model-len", "2048",

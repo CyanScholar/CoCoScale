@@ -5,14 +5,14 @@ import torch.distributed as dist
 from multiprocessing.synchronize import Event
 from multiprocessing.shared_memory import SharedMemory
 
-from HBserve.config import Config
-from HBserve.engine.sequence import Sequence
-from HBserve.models.qwen3 import Qwen3ForCausalLM
-from HBserve.models.opt import OPTForCausalLM
-from HBserve.layers.sampler import Sampler
-from HBserve.utils.context import set_context, get_context, reset_context
-from HBserve.utils.loader import load_model
-from HBserve.models import create_model_from_config
+from cocoscale.config import Config
+from cocoscale.engine.sequence import Sequence
+from cocoscale.models.qwen3 import Qwen3ForCausalLM
+from cocoscale.models.opt import OPTForCausalLM
+from cocoscale.layers.sampler import Sampler
+from cocoscale.utils.context import set_context, get_context, reset_context
+from cocoscale.utils.loader import load_model
+from cocoscale.models import create_model_from_config
 
 class ModelRunner:
 
@@ -28,7 +28,7 @@ class ModelRunner:
         self.gpu_id = getattr(config, 'gpu_id', 0)
         self.event = event
 
-        nccl_port = int(os.environ.get("HBSERVE_NCCL_PORT", "2333"))
+        nccl_port = int(os.environ.get("COCOSCALE_NCCL_PORT", "2333"))
         dist.init_process_group("nccl", f"tcp://localhost:{nccl_port}", world_size=self.world_size, rank=self.rank)
         torch.cuda.set_device(self.gpu_id)
         default_dtype = torch.get_default_dtype()
@@ -37,11 +37,11 @@ class ModelRunner:
         # --- C6/C22 cold-start phase instrumentation ---------------------
         # Emits per-phase wall time so a fresh (Nano-vLLM) instance's cold
         # start can be decomposed into Init Engine / Model Loading / Capture
-        # Graph / Others. Gated by HBSERVE_COLDSTART_TIMING=1 so normal runs
+        # Graph / Others. Gated by COCOSCALE_COLDSTART_TIMING=1 so normal runs
         # pay nothing. torch.cuda.synchronize() before each mark makes the GPU
         # phases (capture) attributable rather than hidden behind async launch.
         import time as _t
-        _timing = os.environ.get("HBSERVE_COLDSTART_TIMING") == "1"
+        _timing = os.environ.get("COCOSCALE_COLDSTART_TIMING") == "1"
         _t0 = _t.perf_counter()
         # 模型层的 CUDA graph / precapture 代码用 getattr(self.config,
         # 'max_num_seqs', 256) 决定 bucket 上限，但 self.config 是 HF 的
@@ -112,11 +112,11 @@ class ModelRunner:
 
         if self.world_size > 1:
             if rank == 0:
-                self.shm = SharedMemory(name="hbserve", create=True, size=2**20)
+                self.shm = SharedMemory(name="cocoscale", create=True, size=2**20)
                 dist.barrier()
             else:
                 dist.barrier()
-                self.shm = SharedMemory(name="hbserve")
+                self.shm = SharedMemory(name="cocoscale")
                 self.loop()
 
     def exit(self):

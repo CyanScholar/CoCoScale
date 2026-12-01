@@ -2,7 +2,7 @@ from collections import deque
 import xxhash
 import numpy as np
 
-from HBserve.engine.sequence import Sequence
+from cocoscale.engine.sequence import Sequence
 
 
 class Block:

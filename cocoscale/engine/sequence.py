@@ -3,7 +3,7 @@ from enum import Enum, auto
 from itertools import count
 import time as _time
 
-from HBserve.sampling_params import SamplingParams
+from cocoscale.sampling_params import SamplingParams
 
 
 class SequenceStatus(Enum):

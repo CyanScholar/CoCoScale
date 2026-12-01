@@ -11,17 +11,17 @@ import torch.distributed as dist
 from transformers import Qwen3Config,AutoConfig
 from typing import Tuple, Optional
 
-from HBserve.layers.activation import SiluAndMul
-from HBserve.layers.attention import Attention
-from HBserve.layers.layernorm import RMSNorm
-from HBserve.layers.linear import QKVParallelLinear, MergedColumnParallelLinear, RowParallelLinear
-from HBserve.layers.rotary_embedding import get_rope
-from HBserve.layers.embed_head import VocabParallelEmbedding, ParallelLMHead
-from HBserve.utils.context import get_context, set_context, Context
+from cocoscale.layers.activation import SiluAndMul
+from cocoscale.layers.attention import Attention
+from cocoscale.layers.layernorm import RMSNorm
+from cocoscale.layers.linear import QKVParallelLinear, MergedColumnParallelLinear, RowParallelLinear
+from cocoscale.layers.rotary_embedding import get_rope
+from cocoscale.layers.embed_head import VocabParallelEmbedding, ParallelLMHead
+from cocoscale.utils.context import get_context, set_context, Context
 
 # 导入优化 Mixin 和执行逻辑
 
-from HBserve.models import register_model  # ← 导入装饰器
+from cocoscale.models import register_model  # ← 导入装饰器
 
 def _round_up_to_bucket(x: int, max_bs: int) -> int:
     """Round batch size up to the next CUDA-graph bucket.
@@ -278,7 +278,7 @@ class Qwen3Model(nn.Module):
         
         # CUDA Graph相关
         self.use_cuda_graph = getattr(config, "use_cuda_graph", True)
-        if os.environ.get("HBSERVE_DISABLE_DECODE_GRAPH", "0") != "0":
+        if os.environ.get("COCOSCALE_DISABLE_DECODE_GRAPH", "0") != "0":
             self.use_cuda_graph = False
         self.decode_graph_cache = {}
         # Single-device CUDA graphs for the NON-replicated layer segments
@@ -288,8 +288,8 @@ class Qwen3Model(nn.Module):
         # (which graph-captures ALL layers). See 5-system.tex:44-52.
         self.segment_graph_cache = {}
         self.graph_pool_handle = None
-        # Env-gated DP decode profiling (HBSERVE_PROFILE_DP=1).
-        self._dp_prof = os.environ.get("HBSERVE_PROFILE_DP", "0") == "1"
+        # Env-gated DP decode profiling (COCOSCALE_PROFILE_DP=1).
+        self._dp_prof = os.environ.get("COCOSCALE_PROFILE_DP", "0") == "1"
         self._prof_acc = {}
         self._prof_n = 0
         
@@ -604,7 +604,7 @@ class Qwen3Model(nn.Module):
         """
         if not self.local_dp_enabled:
             return {"success": False, "error": "DP not enabled"}
-        from HBserve.utils.context import Context
+        from cocoscale.utils.context import Context
         max_bs = getattr(self.config, 'max_num_seqs', 256)
         num_shards = self.local_dp_degree + 1
         if bucket_list is None:
@@ -949,7 +949,7 @@ class Qwen3Model(nn.Module):
             import time as _time
             _t = _time.perf_counter()
         if (not ctx.is_prefill and self.use_cuda_graph and positions.size(0) > 0 and
-                os.environ.get("HBSERVE_DISABLE_FRONT_SEGMENT_GRAPH", "0") == "0"):
+                os.environ.get("COCOSCALE_DISABLE_FRONT_SEGMENT_GRAPH", "0") == "0"):
             hidden_states, residual = self._run_segment(
                 "front", list(range(start)), positions, hidden_states, residual, ctx)
             # NOTE: no device-wide sync here anymore. Replay-time ordering is
@@ -1171,15 +1171,15 @@ class Qwen3Model(nn.Module):
             # that also runs another serving instance, e.g. coco_dynamic) the
             # capture's device-wide torch.cuda.synchronize() collides with that
             # instance's in-flight kernels → illegal memory access. Setting
-            # HBSERVE_DISABLE_DP_DECODE_GRAPH=1 falls back to the eager DP path
+            # COCOSCALE_DISABLE_DP_DECODE_GRAPH=1 falls back to the eager DP path
             # (kernels + per-stream event sync only), which interleaves safely
             # with the lender's work. Segment graphs on dev0 (our own GPU) stay on.
             _dp_decode_graph_ok = (self.use_cuda_graph and
-                os.environ.get("HBSERVE_DISABLE_DP_DECODE_GRAPH", "0") == "0")
+                os.environ.get("COCOSCALE_DISABLE_DP_DECODE_GRAPH", "0") == "0")
             # Decide whether we can replay a captured graph for this batch.
             # On a shared (borrowed) GPU we must NOT capture at runtime (the
             # capture's device-wide synchronize collides with the lender's
-            # kernels), so HBSERVE_PRECAPTURE_DP_ONLY=1 turns a cache miss into
+            # kernels), so COCOSCALE_PRECAPTURE_DP_ONLY=1 turns a cache miss into
             # an eager fallback for this step instead of a capture.
             if _dp_decode_graph_ok:
                 shard_sizes = [idx0.numel(), idx1.numel()]
@@ -1187,7 +1187,7 @@ class Qwen3Model(nn.Module):
                 bucket_B, bucket_shard_sizes = _get_bucketed_shard_split(B, shard_sizes, max_bs)
                 graph_key = (bucket_B, tuple(bucket_shard_sizes))
                 if graph_key not in self.decode_graph_cache:
-                    if os.environ.get("HBSERVE_PRECAPTURE_DP_ONLY", "0") == "1":
+                    if os.environ.get("COCOSCALE_PRECAPTURE_DP_ONLY", "0") == "1":
                         _dp_decode_graph_ok = False  # eager fallback below
                     else:
                         nvtx.range_push("capture_graph")
@@ -1451,7 +1451,7 @@ class Qwen3Model(nn.Module):
         # object, so this local binding keeps the full slot_mapping /
         # context_lens / block_tables).
         if (not ctx.is_prefill and self.use_cuda_graph and positions.size(0) > 0 and
-                os.environ.get("HBSERVE_DISABLE_BACK_SEGMENT_GRAPH", "0") == "0"):
+                os.environ.get("COCOSCALE_DISABLE_BACK_SEGMENT_GRAPH", "0") == "0"):
             hidden_states, residual = self._run_segment(
                 "back", list(range(end, len(self.layers))),
                 positions, hidden_states, residual, ctx)

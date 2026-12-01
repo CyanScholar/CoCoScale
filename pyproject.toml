@@ -9,7 +9,7 @@ authors = [{ name = "Yiyuan He" }]
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-description = "CoCoScale: layer-wise replication and dynamic scaling for LLM serving, built on the lightweight HBserve engine"
+description = "CoCoScale: a lightweight LLM inference engine with cross-GPU layer management, layer replication and attention offloading"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     "torch>=2.4.0",
@@ -26,11 +26,8 @@ dependencies = [
     "requests",
 ]
 
-[project.optional-dependencies]
-experiments = ["aiohttp", "openai", "matplotlib", "flask"]
-
 [project.scripts]
-hbserve = "HBserve.entrypoints.openai_api_server:main"
+cocoscale = "cocoscale.entrypoints.openai_api_server:main"
 
 [project.urls]
 Homepage = "https://github.com/CyanScholar/CoCoScale"
@@ -38,4 +35,4 @@ Issues = "https://github.com/CyanScholar/CoCoScale/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["HBserve*"]
+include = ["cocoscale*"]

@@ -14,8 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import uvicorn
 
-from HBserve.sampling_params import SamplingParams
-from HBserve.engine.async_llm_engine import AsyncLLMEngine
+from cocoscale.sampling_params import SamplingParams
+from cocoscale.engine.async_llm_engine import AsyncLLMEngine
 from transformers import AutoTokenizer
 
 
@@ -196,7 +196,7 @@ async def monitor_task():
 # ============= FastAPI App =============
 
 app = FastAPI(
-    title="HBserve OpenAI-Compatible API",
+    title="cocoscale OpenAI-Compatible API",
     lifespan=lifespan
 )
 
@@ -374,7 +374,7 @@ async def list_models():
                 "id": model_name,
                 "object": "model",
                 "created": int(time.time()),
-                "owned_by": "hbserve"
+                "owned_by": "cocoscale"
             }
         ]
     }
@@ -871,7 +871,7 @@ def initialize_model(model_path: str, max_concurrent: int = 100, **kwargs):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="HBserve OpenAI-Compatible API Server"
+        description="cocoscale OpenAI-Compatible API Server"
     )
     parser.add_argument(
         "--model-path", type=str, default="../Qwen3-0.6B",
@@ -976,7 +976,7 @@ def main():
     
     # Start server
     print(f"\n{'='*60}")
-    print(f"🚀 HBserve OpenAI-Compatible API Server")
+    print(f"🚀 cocoscale OpenAI-Compatible API Server")
     print(f"{'='*60}")
     print(f"Server: http://{args.host}:{args.port}")
     print(f"Model: {model_name}")

@@ -1,9 +1,9 @@
 from collections import deque
 import time as _time
 
-from HBserve.config import Config
-from HBserve.engine.sequence import Sequence, SequenceStatus
-from HBserve.engine.block_manager import BlockManager
+from cocoscale.config import Config
+from cocoscale.engine.sequence import Sequence, SequenceStatus
+from cocoscale.engine.block_manager import BlockManager
 
 
 class Scheduler:

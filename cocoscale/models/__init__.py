@@ -1,4 +1,4 @@
-# HBserve/models/__init__.py
+# cocoscale/models/__init__.py
 
 from typing import Dict, Type
 import torch.nn as nn
@@ -42,10 +42,10 @@ def create_model_from_config(hf_config):
     return model
 
 # ========== 重要：在这里导入所有模型，触发注册 ==========
-from HBserve.models.qwen3 import Qwen3ForCausalLM
-from HBserve.models.qwen3_moe import Qwen3MoeForCausalLM
-from HBserve.models.llama import LlamaForCausalLM
-from HBserve.models.opt import OPTForCausalLM     
+from cocoscale.models.qwen3 import Qwen3ForCausalLM
+from cocoscale.models.qwen3_moe import Qwen3MoeForCausalLM
+from cocoscale.models.llama import LlamaForCausalLM
+from cocoscale.models.opt import OPTForCausalLM     
 
 __all__ = [
     'register_model',

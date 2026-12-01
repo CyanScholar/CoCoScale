@@ -6,7 +6,7 @@ import triton.language as tl
 import torch.cuda.nvtx as nvtx
 
 from flash_attn import flash_attn_varlen_func, flash_attn_with_kvcache
-from HBserve.utils.context import get_context
+from cocoscale.utils.context import get_context
 
 # key.shape = [N,num_heads,head_dim] ==> key.stride(0) = num_heads * head_dim == D
 # store_kvcache_kernel[(N,)](key, key.stride(0), value, value.stride(0), 
@@ -83,8 +83,8 @@ class Attention(nn.Module):
         self.k_cache = self.v_cache = torch.tensor([])
 
     def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
-        debug_flag = os.environ.get("HB_DEBUG", "0") != "0"
-        flash_debug_flag = os.environ.get("HB_FLASH_LOG", "0") != "0"
+        debug_flag = os.environ.get("COCOSCALE_DEBUG", "0") != "0"
+        flash_debug_flag = os.environ.get("COCOSCALE_FLASH_LOG", "0") != "0"
         DEBUG = debug_flag or flash_debug_flag
         def log(msg):
             if DEBUG:

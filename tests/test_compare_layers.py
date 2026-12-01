@@ -4,11 +4,12 @@ import torch
 import torch._dynamo
 torch._dynamo.config.suppress_errors = True
 torch._dynamo.reset()
-from HBserve import LLM
-from HBserve.utils.context import set_context, reset_context
+from cocoscale import LLM
+from cocoscale.utils.context import set_context, reset_context
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from experiments.paths import MODEL_PATHS  # noqa: E402
+MODELS_DIR = os.environ.get("COCOSCALE_MODELS_DIR", os.path.expanduser("~/models"))
+MODEL_PATHS = {k: os.path.join(MODELS_DIR, n) for k, n in {"8B": "Qwen3-8B", "14B": "Qwen3-14B", "32B": "Qwen3-32B"}.items()}
 
 os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
 path = MODEL_PATHS["8B"]

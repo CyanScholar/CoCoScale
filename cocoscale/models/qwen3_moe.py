@@ -11,14 +11,14 @@ import torch
 from torch import nn
 from transformers import Qwen3MoeConfig
 
-from HBserve.layers.activation import SiluAndMul
-from HBserve.layers.layernorm import RMSNorm
-from HBserve.layers.linear import ReplicatedLinear
-from HBserve.layers.embed_head import ParallelLMHead
-from HBserve.utils.context import get_context
+from cocoscale.layers.activation import SiluAndMul
+from cocoscale.layers.layernorm import RMSNorm
+from cocoscale.layers.linear import ReplicatedLinear
+from cocoscale.layers.embed_head import ParallelLMHead
+from cocoscale.utils.context import get_context
 
-from HBserve.models import register_model
-from HBserve.models.qwen3 import Qwen3Attention, Qwen3Model, Qwen3ForCausalLM
+from cocoscale.models import register_model
+from cocoscale.models.qwen3 import Qwen3Attention, Qwen3Model, Qwen3ForCausalLM
 
 
 class Qwen3MoeSparseMoeBlock(nn.Module):

@@ -1,13 +1,15 @@
 import os
 import argparse
 import sys
-from HBserve import LLM, SamplingParams
+from cocoscale import LLM, SamplingParams
 from transformers import AutoTokenizer
 import warnings
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from experiments.paths import LONGBENCH_JSONL, MODEL_PATHS  # noqa: E402
+MODELS_DIR = os.environ.get("COCOSCALE_MODELS_DIR", os.path.expanduser("~/models"))
+MODEL_PATHS = {k: os.path.join(MODELS_DIR, n) for k, n in {"8B": "Qwen3-8B", "14B": "Qwen3-14B", "32B": "Qwen3-32B"}.items()}
+LONGBENCH_JSONL = os.path.join(os.environ.get("COCOSCALE_DATA_DIR", os.path.expanduser("~/data")), "longbench", "2wikimqa_e.jsonl")
 
 os.environ['PYTHONUNBUFFERED'] = '1'
 warnings.filterwarnings("ignore", category=UserWarning, module="torch._dynamo")
@@ -65,7 +67,7 @@ def main():
         "describe the benefits of model parallelism",
         
     ]*100
-    from HBserve.utils.loader import load_longbench_prompts
+    from cocoscale.utils.loader import load_longbench_prompts
     jsonl_file = args.longbench_jsonl
     prompts = load_longbench_prompts(jsonl_file, max_samples=args.max_samples, tokenizer = tokenizer, max_length = args.max_length)  
     prompts = [

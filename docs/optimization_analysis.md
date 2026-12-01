@@ -268,8 +268,9 @@ class AdaptiveOptimizer:
 ### 1. 运行性能分析脚本
 
 ```bash
-cd /root/heyiyuan/HBServe
-python HBserve/tools/profile_optimization.py
+cd CoCoScale
+COCOSCALE_DEBUG=1 python examples/layer_replication.py --model 8B
+COCOSCALE_REPLICA_LOG=1 python examples/layer_replication.py --model 8B
 ```
 
 ### 2. 对比测试

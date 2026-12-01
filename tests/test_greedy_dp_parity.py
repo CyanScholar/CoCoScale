@@ -17,7 +17,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from experiments.paths import MODEL_PATHS  # noqa: E402
+MODELS_DIR = os.environ.get("COCOSCALE_MODELS_DIR", os.path.expanduser("~/models"))
+MODEL_PATHS = {k: os.path.join(MODELS_DIR, n) for k, n in {"8B": "Qwen3-8B", "14B": "Qwen3-14B", "32B": "Qwen3-32B"}.items()}
 
 PROMPTS = [
     "Give me a short introduction to the history of artificial intelligence.",
@@ -45,8 +46,8 @@ DP_OUT = "/tmp/greedy_parity_dp.json"
 
 
 def run_one(dp: bool, out_path: str, dp_start: int = 10, dp_end: int = 20):
-    from HBserve import LLM
-    from HBserve.sampling_params import SamplingParams
+    from cocoscale import LLM
+    from cocoscale.sampling_params import SamplingParams
 
     kwargs = dict(
         enforce_eager=False,

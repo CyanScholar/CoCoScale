@@ -5,11 +5,11 @@ from tqdm.auto import tqdm
 from transformers import AutoTokenizer
 import torch.multiprocessing as mp
 
-from HBserve.config import Config
-from HBserve.sampling_params import SamplingParams
-from HBserve.engine.sequence import Sequence
-from HBserve.engine.scheduler import Scheduler
-from HBserve.engine.model_runner import ModelRunner
+from cocoscale.config import Config
+from cocoscale.sampling_params import SamplingParams
+from cocoscale.engine.sequence import Sequence
+from cocoscale.engine.scheduler import Scheduler
+from cocoscale.engine.model_runner import ModelRunner
 
 
 class LLMEngine:

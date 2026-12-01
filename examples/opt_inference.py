@@ -6,10 +6,10 @@ Usage:
 import argparse
 import os
 from transformers import AutoTokenizer
-from HBserve import LLM, SamplingParams
+from cocoscale import LLM, SamplingParams
 
 def main():
-    parser = argparse.ArgumentParser(description='Run OPT inference with HBserve')
+    parser = argparse.ArgumentParser(description='Run OPT inference with cocoscale')
     parser.add_argument('--model-path', type=str,
                         default=os.path.join(os.environ.get('COCOSCALE_MODELS_DIR', os.path.expanduser('~/models')), 'opt-6.7b'),
                         help='Path to the OPT checkpoint (default: $COCOSCALE_MODELS_DIR/opt-6.7b)')

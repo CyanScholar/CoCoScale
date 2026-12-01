@@ -141,7 +141,7 @@ async def test_batch_processing():
     print(f"   Throughput: {len(prompts)/elapsed:.2f} req/s")
 
 async def main():
-    print_section("🚀 HBserve OpenAI-Compatible API Tests (Async)")
+    print_section("🚀 cocoscale OpenAI-Compatible API Tests (Async)")
     
     try:
         # 测试健康检查（使用 httpx 或 aiohttp）
