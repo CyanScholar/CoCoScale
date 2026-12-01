@@ -43,6 +43,14 @@ class ModelRunner:
         import time as _t
         _timing = os.environ.get("HBSERVE_COLDSTART_TIMING") == "1"
         _t0 = _t.perf_counter()
+        # 模型层的 CUDA graph / precapture 代码用 getattr(self.config,
+        # 'max_num_seqs', 256) 决定 bucket 上限，但 self.config 是 HF 的
+        # Qwen3MoeConfig/Qwen3Config，本来没有这个字段——之前一直静默命中
+        # fallback 的 256，而不是引擎真实设置的 max_num_seqs（如 16）。dense
+        # 模型显存宽松没暴露问题，MoE 层复制显存紧张后 precapture 直接把
+        # bucket 扫到 256+ 就 OOM。这里把引擎的真实值挂到 hf_config 上，让
+        # getattr 能读到，不用逐处改调用点。
+        hf_config.max_num_seqs = config.max_num_seqs
         # self.model = Qwen3ForCausalLM(hf_config)
         self.model = create_model_from_config(hf_config)
         if _timing:
@@ -67,9 +75,25 @@ class ModelRunner:
         self.allocate_kv_cache()
         if _timing:
             torch.cuda.synchronize(); _t_kv = _t.perf_counter()
-        if getattr(self.model, "local_dp_enabled", False):
-            self.enforce_eager = True
-        if not self.enforce_eager:
+        # 之前这里无条件把 local_dp_enabled（层复制/CoCoScale）场景强制设为
+        # enforce_eager=True。排查后确认这不是多余的防护，而是在避开一个真实
+        # 的架构冲突：capture_cudagraph()（主图）warmup/capture 的是整个
+        # self.model(input_ids, positions)；一旦 local_dp_enabled=True，这次
+        # forward 内部会走到 _run_segment("front", ...) 去 replay 一个独立的
+        # segment graph（qwen3.py:951-957）——外层 capture 正在进行时在内部
+        # replay 另一个 graph，CUDA Graph 不支持这种嵌套
+        # （实测报错："Cannot prepare for replay during capturing stage"）。
+        # 所以 local_dp_enabled 场景不能走 capture_cudagraph() 这条主图路径，
+        # 但这不等于要整体 enforce_eager——DP 场景自己的图机制（segment graph
+        # + decode graph，均由 /precapture -> pre_capture_dp_decode_graphs()
+        # 显式建立，job 由模型层的 use_cuda_graph 控制）应该继续工作。这里改
+        # 为：非 DP 场景才走主图 capture；DP 场景跳过主图，但不再把
+        # self.enforce_eager 设为 True，让 run_model() 的
+        # `is_prefill or self.enforce_eager or ...` 判断只在真正 prefill 时
+        # 落到 eager，decode 阶段正常进入 self.model(...) 由模型层自己的
+        # segment/decode graph 接管（前提：/precapture 已经建好图；未建图时
+        # 会命中模型层的 cache-miss eager fallback，不会崩）。
+        if not self.enforce_eager and not getattr(self.model, "local_dp_enabled", False):
             self.capture_cudagraph()
         if _timing:
             torch.cuda.synchronize(); _t_cap = _t.perf_counter()
@@ -101,7 +125,9 @@ class ModelRunner:
             dist.barrier()
             if self.rank == 0:
                 self.shm.unlink()
-        if not self.enforce_eager:
+        # local_dp_enabled 场景跳过了主图 capture（见 __init__），没有
+        # self.graphs/self.graph_pool，跟 run_model() 判断保持一致。
+        if not self.enforce_eager and not getattr(self.model, "local_dp_enabled", False):
             del self.graphs, self.graph_pool
         torch.cuda.synchronize()
         dist.destroy_process_group()
@@ -155,6 +181,26 @@ class ModelRunner:
         num_kv_heads = hf_config.num_key_value_heads // self.world_size
         block_bytes = 2 * hf_config.num_hidden_layers * self.block_size * num_kv_heads * hf_config.head_dim * hf_config.torch_dtype.itemsize
         config.num_kvcache_blocks = int(total * config.gpu_memory_utilization - used - peak + current) // block_bytes
+        assert config.num_kvcache_blocks > 0
+
+        # block id 是全局共享的（同一个 id 同时索引主设备 kv_cache 和每个
+        # DP 设备的 dp_cache），所以 block 数必须在所有设备上取同一个值，
+        # 不能各算各的。层复制会借用别的 GPU，那块 GPU 上可能还在跑它自己
+        # 的 serving 实例（hot-cold 场景）或专家权重复制占用了显存，剩余
+        # 空间和主设备完全不同——用主设备算出的 block 数直接套过去，遇到
+        # 显存紧张（如 MoE 层复制）就会在分配 dp_cache 时 OOM。这里按同一
+        # block_bytes 口径，取主设备和每个 DP 设备中最小的可用余量，保证
+        # 全局用同一个数字，且不超过任何一个设备的实际预算。
+        core = getattr(self.model, "model", None)
+        target_devices = getattr(core, "_dp_target_devices", None) if core is not None else None
+        if target_devices and getattr(core, "local_dp_enabled", False):
+            for dev in target_devices:
+                dp_free, dp_total = torch.cuda.mem_get_info(dev)
+                # 该设备上没有 peak/current 分配统计可用（专家权重复制发生
+                # 在权重加载阶段，此刻已经计入 free），保留 10% 余量给同 GPU
+                # 上其它进程（借用方的 serving 实例）之外的波动。
+                dp_blocks = int(dp_free * config.gpu_memory_utilization * 0.9) // block_bytes
+                config.num_kvcache_blocks = min(config.num_kvcache_blocks, dp_blocks)
         assert config.num_kvcache_blocks > 0
         self.kv_cache = torch.zeros(2, hf_config.num_hidden_layers, config.num_kvcache_blocks, self.block_size, num_kv_heads, hf_config.head_dim)
         # 为主模型分配KV Cache
@@ -277,8 +323,16 @@ class ModelRunner:
 
     @torch.inference_mode()
     def run_model(self, input_ids: torch.Tensor, positions: torch.Tensor, is_prefill: bool):
+        # local_dp_enabled 场景没有 self.graphs/self.graph_vars（主图在
+        # __init__ 里被跳过了，见上面的注释），图的调度权完全交给模型层自己
+        # 的 segment graph（前后不复制的层）+ decode graph（复制段，按 shard
+        # 各自在自己设备上 capture/replay）——这两套图在 self.model(...) 内部
+        # 的 forward() 里被调用，这里只需要正常走 eager 风格的一次整模型调
+        # 用，模型内部自己决定每一段走 graph 还是 eager（未 precapture 时的
+        # cache-miss fallback）。
         # 注意prefill和enforce_eager 时不使用cuda graph
-        if is_prefill or self.enforce_eager or input_ids.size(0) > 512:
+        local_dp_enabled = getattr(self.model, "local_dp_enabled", False)
+        if is_prefill or self.enforce_eager or local_dp_enabled or input_ids.size(0) > 512:
             # 1. model() 注意这里的input_ids不包含prefix caching命中的部分
             # 2. compute_logits()
             return self.model.compute_logits(self.model(input_ids, positions))

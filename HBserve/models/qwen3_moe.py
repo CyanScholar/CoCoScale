@@ -79,17 +79,38 @@ class Qwen3MoeSparseMoeBlock(nn.Module):
         return out
 
     def _forward_bmm(self, x, topk_w, topk_i):
-        # decode 路径：top_k 次 batched bmm，无 host sync、形状静态，图安全
-        out = torch.zeros_like(x)
-        for k in range(self.top_k):
-            idx = topk_i[:, k]                       # [T]
-            w13 = self.w13[idx]                      # [T, 2I, H]
-            h = torch.bmm(x.unsqueeze(1), w13.transpose(1, 2))  # [T, 1, 2I]
-            h = self.act_fn(h)                       # [T, 1, I]
-            w2 = self.w2[idx]                        # [T, H, I]
-            y = torch.bmm(h, w2.transpose(1, 2))     # [T, 1, H]
-            out += y.squeeze(1) * topk_w[:, k:k + 1]
-        return out
+        # decode 路径：形状静态、无 host sync，图安全。
+        #
+        # 旧实现对 top_k 做 8 次循环，每次 gather 出 [T,2I,H]/[T,H,I] 的专家
+        # 权重副本再做 batched GEMV（bmm 的 m=1 情形）。gather 物化一份拷贝，
+        # bmm 又整个读一遍同样的字节，相当于每个专家权重被搬运两次；且
+        # cuBLAS 对 m=1 的批量矢量矩阵乘效率很差（实测 H20 上仅约 9% 带宽
+        # 利用率）。
+        #
+        # 改为：gate_up 投影用一次稠密 GEMM 过全部 E 个专家（x @ W13_all.T），
+        # 权重按原始布局读一次，是高效的 GEMM 形状；topk 选择挪到输出端做
+        # gather（对 [T,E,2I] 里选 K 列，代价远小于权重搬运）。down 投影的
+        # 输入 h 依赖 topk 选择结果（每个 token 的 K 个专家算出不同的中间
+        # 激活），仍需按专家聚合，但已经从"读两遍专家权重"降到"读一遍"。
+        T = x.size(0)
+        E, twoI, H = self.w13.shape
+        I = self.intermediate_size
+
+        # 一次稠密 GEMM：[T,H] @ [H, E*2I] -> [T, E*2I]，专家权重整体只读一次
+        gate_up_all = x @ self.w13.reshape(E * twoI, H).t()      # [T, E*2I]
+        gate_up_all = gate_up_all.view(T, E, twoI)
+
+        # 输出端 gather：从全量结果里取出被选中的 K 个专家分片
+        idx_exp = topk_i.unsqueeze(-1).expand(T, self.top_k, twoI)  # [T,K,2I]
+        gate_up_sel = gate_up_all.gather(1, idx_exp)                 # [T,K,2I]
+        h = self.act_fn(gate_up_sel)                                 # [T,K,I]
+
+        # down 投影：每个 (token,k) 对用各自专家的 w2，仍是逐专家聚合，
+        # 但只在这一段用 bmm（权重体量只有 w13 的一半，且不再重复读 w13）
+        w2 = self.w2[topk_i.reshape(-1)]                              # [T*K,H,I]
+        y = torch.bmm(h.reshape(T * self.top_k, 1, I), w2.transpose(1, 2))  # [T*K,1,H]
+        y = y.view(T, self.top_k, H) * topk_w.unsqueeze(-1)
+        return y.sum(dim=1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         topk_w, topk_i = self._route(x)

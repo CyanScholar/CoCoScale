@@ -429,7 +429,7 @@ async def create_chat_completion(request: ChatCompletionRequest):
             )
             
             # 动态调整超时
-            timeout = max(60, request.max_tokens * 0.1)
+            timeout = max(120, request.max_tokens * 0.1)  # 下限对齐 table1 口径 120 s 客户端超时
             
             # 异步生成
             if request.stream:
@@ -497,7 +497,7 @@ async def create_completion(request: CompletionRequest):
                 max_tokens=request.max_tokens,
             )
             
-            timeout = max(60, request.max_tokens * 0.1)
+            timeout = max(120, request.max_tokens * 0.1)  # 下限对齐 table1 口径 120 s 客户端超时
             
             if request.stream:
                 # 流式处理
